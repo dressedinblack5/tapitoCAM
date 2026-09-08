@@ -5,6 +5,7 @@ import contextlib
 import ipaddress
 import json
 import os
+import sys
 from pathlib import Path
 
 CONFIG_DIR_DEFAULT = Path.home() / ".config" / "tapitocam"
@@ -55,12 +56,24 @@ class ConfigManager:
         except ImportError:
             return None
 
-    def _keyring_store(self, camera_id: int, password: str):
-        """Store password in OS keyring. No-op if keyring is unavailable."""
+    def _keyring_store(self, camera_id: int, password: str) -> bool:
+        """Store password in OS keyring. Returns True on success.
+
+        Falls back to False (caller keeps the JSON/base64 copy) when
+        keyring is unavailable or the store fails — failure is reported
+        on stderr instead of being silently swallowed.
+        """
         if self._keyring is None:
-            return
-        with contextlib.suppress(Exception):
+            return False
+        try:
             self._keyring.set_password(KEYRING_SERVICE, f"camera_{camera_id}", password)
+        except Exception as e:
+            print(
+                f"[tapitoCAM] keyring store failed (using config fallback): {e}",
+                file=sys.stderr,
+            )
+            return False
+        return True
 
     def _keyring_get(self, camera_id: int) -> str | None:
         """Retrieve password from OS keyring. Returns None on any failure."""
@@ -142,10 +155,12 @@ class ConfigManager:
                 copy.pop("password", None)
             stored.append(copy)
 
-        self.config_dir.mkdir(parents=True, exist_ok=True)
+        self.config_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(self.config_dir, 0o700)
         tmp = self.config_file.with_suffix(".json.tmp")
         with open(tmp, "w") as f:
             json.dump({"version": 1, "cameras": stored}, f, indent=2)
+        os.chmod(tmp, 0o600)
         os.replace(tmp, self.config_file)
         os.chmod(self.config_file, 0o600)
 

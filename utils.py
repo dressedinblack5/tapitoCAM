@@ -1,5 +1,6 @@
 """Shared utilities for tapitoCAM."""
 
+import contextlib
 import os
 import re
 import tempfile
@@ -90,9 +91,9 @@ def write_rtsp_playlist(rtsp_url: str) -> str:
         with os.fdopen(fd, "w") as f:
             f.write(rtsp_url + "\n")
     except Exception:
-        os.unlink(path)
+        with contextlib.suppress(OSError):
+            os.unlink(path)
         raise
-    os.chmod(path, 0o600)
     return path
 
 
@@ -122,9 +123,9 @@ def sanitize_onvif_error(msg: str) -> str:
     fits in the status bar without leaking sensitive data.
     """
     sanitized = _URL_CREDENTIALS_RE.sub("://***:***@", msg)
-    # Replace any remaining password=XXX or passwd=XXX
+    # Replace any remaining credential-like key=value pairs
     sanitized = re.sub(
-        r"(?i)(password|passwd|pass)=[^\s&,;:]+",
+        r"(?i)(password|passwd|pass|username|user|token|auth)=[^\s&,;:]+",
         r"\1=***",
         sanitized,
     )
