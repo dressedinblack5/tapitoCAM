@@ -70,5 +70,5 @@ python tapitocam_gui.py         # Run GUI
 
 - ONVIF uses HTTP (no TLS) — credentials sent in cleartext on LAN
 - CLI writes RTSP URL to a temp file briefly — cleaned up after mpv starts
-- No `pyproject.toml` build system configured — ad-hoc `install.sh` only
+- `pyproject.toml` declares runtime deps (mirrors `requirements.txt`) — install via `install.sh` or `pip install .`
 - `pytapo` auth is fragile — newer firmwares need `admin` + cloud account password
