@@ -136,6 +136,7 @@ print(f'Camera saved (id={new_id})')
 
 save_env_config() {
     mkdir -p "$CONFIG_DIR"
+    chmod 700 "$CONFIG_DIR"
     {
         echo "# tapitoCAM configuration"
         echo "TAPO_USER=$TAPO_USER"
@@ -167,8 +168,7 @@ run_stream() {
     rtsp_url="rtsp://$(urlencode "$TAPO_USER"):$(urlencode "$TAPO_PASS")@${TAPO_IP}/${quality}"
 
     local url_file
-    url_file=$(mktemp) || exit 1
-    chmod 600 "$url_file"
+    url_file=$(umask 077 && mktemp) || exit 1
     echo "$rtsp_url" > "$url_file"
 
     local mpv_opts=(
@@ -185,7 +185,7 @@ run_stream() {
     )
 
     local error_log
-    error_log=$(mktemp) || exit 1
+    error_log=$(umask 077 && mktemp) || exit 1
 
     mpv --log-file="$error_log" "${mpv_opts[@]}" --playlist="$url_file"
     local exit_code=$?
