@@ -2,6 +2,7 @@
 
 import concurrent.futures
 import socket
+import sys
 import threading
 
 from PySide6.QtCore import Qt, Signal
@@ -182,7 +183,8 @@ class _NetworkScanDialog(QDialog):
             s.close()
             parts = local_ip.split(".")
             return f"{parts[0]}.{parts[1]}.{parts[2]}"
-        except Exception:
+        except OSError as e:
+            print(f"[tapitoCAM] subnet detection failed: {e}", file=sys.stderr)
             return None
 
     def _start_scan(self):
@@ -202,7 +204,7 @@ class _NetworkScanDialog(QDialog):
                     with socket.create_connection((ip, 554), timeout=0.3):
                         if self._scan_active:
                             self._device_found.emit(ip)
-                except Exception:
+                except OSError:
                     pass
                 return ip
 
@@ -210,6 +212,7 @@ class _NetworkScanDialog(QDialog):
                 futures = [pool.submit(probe, i) for i in range(1, 255)]
                 for done, _f in enumerate(concurrent.futures.as_completed(futures), 1):
                     if not self._scan_active:
+                        pool.shutdown(cancel_futures=True)
                         break
                     if done % 10 == 0 or done == 254:
                         self._progress_update.emit(done)
