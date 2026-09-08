@@ -7,6 +7,8 @@ from collections.abc import Callable
 from onvif import ONVIFCamera
 from PySide6.QtCore import QTimer
 
+from utils import sanitize_onvif_error
+
 
 class PTZController:
     """PTZ controller for one camera.
@@ -34,10 +36,11 @@ class PTZController:
         self._on_error = on_error
         self._has_zoom = False
         self._connecting = False
+        self._lock = threading.Lock()
 
     def _report_error(self, context: str, exc: Exception):
         """Log to stderr and forward to the optional callback."""
-        msg = f"[PTZ] {context}: {exc}"
+        msg = f"[PTZ] {context}: {sanitize_onvif_error(str(exc))}"
         print(msg, file=sys.stderr)
         if self._on_error is not None:
             self._on_error(msg)
@@ -74,13 +77,14 @@ class PTZController:
                 self.profile_token = configs[0].token
             else:
                 self.cleanup()
-                QTimer.singleShot(
-                    0,
-                    lambda: callback(
-                        False,
-                        "No media profiles or PTZ configurations found",
-                    ),
-                )
+
+                def _deliver_empty():
+                    try:
+                        callback(False, "No media profiles or PTZ configurations found")
+                    except Exception as cb_e:
+                        print(f"[PTZ] connect callback failed: {cb_e}", file=sys.stderr)
+
+                QTimer.singleShot(0, _deliver_empty)
                 return
 
             ok, err = True, ""
@@ -88,8 +92,15 @@ class PTZController:
             self.cleanup()
             ok, err = False, str(e)
 
-        QTimer.singleShot(0, lambda: callback(ok, err))
-        self._connecting = False
+        def _deliver():
+            try:
+                callback(ok, err)
+            except Exception as cb_e:
+                print(f"[PTZ] connect callback failed: {cb_e}", file=sys.stderr)
+
+        QTimer.singleShot(0, _deliver)
+        with self._lock:
+            self._connecting = False
 
     def connect_async(self, host: str, user: str, password: str, callback):
         """Start ONVIF connection in a background thread.
@@ -99,15 +110,21 @@ class PTZController:
 
         Duplicate calls while a connection is in-flight are silently ignored.
         """
-        if self._connecting:
-            return
-        self._connecting = True
+        with self._lock:
+            if self._connecting:
+                return
+            self._connecting = True
         self._thread = threading.Thread(
             target=self._run_connect,
             args=(host, user, password, callback),
             daemon=True,
         )
-        self._thread.start()
+        try:
+            self._thread.start()
+        except RuntimeError:
+            with self._lock:
+                self._connecting = False
+            raise
 
     def continuous_move(self, pan: float = 0.0, tilt: float = 0.0, zoom: float = 0.0):
         """Send a ContinuousMove command. Defaults to no movement."""
@@ -157,7 +174,8 @@ class PTZController:
                 {"token": p.token, "name": getattr(p, "Name", str(p.token))}
                 for p in presets
             ]
-        except Exception:
+        except Exception as exc:
+            self._report_error("GetPresets failed", exc)
             return []
 
     def goto_preset(self, preset_token: str):
@@ -217,4 +235,5 @@ class PTZController:
         self.ptz = None
         self.profile_token = None
         self._thread = None
-        self._connecting = False
+        with self._lock:
+            self._connecting = False
