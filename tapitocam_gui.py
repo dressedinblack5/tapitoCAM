@@ -6,8 +6,10 @@ as a control panel for selecting cameras, managing PTZ, and starting /
 stopping streams.
 """
 
+import argparse
 import atexit
 import contextlib
+import json
 import locale
 import os
 
@@ -17,12 +19,15 @@ locale.setlocale(locale.LC_NUMERIC, "C")
 import signal  # noqa: E402
 import subprocess  # noqa: E402
 import sys  # noqa: E402
+import tempfile  # noqa: E402
 import threading  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 from PySide6.QtCore import Qt, QTimer  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
     QButtonGroup,
+    QCheckBox,
     QComboBox,
     QFormLayout,
     QGridLayout,
@@ -67,7 +72,8 @@ def _tapo_client(ip: str, user: str, password: str):
     for u, p, cp in attempts:
         try:
             return Tapo(ip, u, p, cloudPassword=cp)
-        except Exception:
+        except Exception as e:
+            print(f"[Tapo] auth attempt as '{u}' failed: {e}", file=sys.stderr)
             continue
     return None
 
@@ -80,7 +86,7 @@ def _tapo_client(ip: str, user: str, password: str):
 class MainWindow(QMainWindow):
     """Control center for multiple Tapo cameras."""
 
-    def __init__(self):
+    def __init__(self, camera_id: int | None = None, autostart: bool = False):
         super().__init__()
         self._cfg = ConfigManager()
 
@@ -104,6 +110,13 @@ class MainWindow(QMainWindow):
 
         if not self._cfg.load():
             QTimer.singleShot(200, self._on_manage_cameras)
+        elif camera_id is not None:
+            self._select_combo_camera(camera_id)
+
+        if autostart and self._current_camera_id is not None:
+            QTimer.singleShot(600, lambda: self._start_camera(self._current_camera_id))
+        elif camera_id is None and not autostart:
+            self._maybe_restore_session()
 
     # ------------------------------------------------------------------
     # UI
@@ -189,6 +202,11 @@ class MainWindow(QMainWindow):
 
         stream_row.addStretch()
         controls_layout.addLayout(stream_row)
+
+        self._restore_checkbox = QCheckBox("Reopen streams at startup")
+        self._restore_checkbox.setChecked(self._load_session()["restore"])
+        self._restore_checkbox.toggled.connect(self._on_restore_toggled)
+        controls_layout.addWidget(self._restore_checkbox)
 
         # PTZ controls
         ptz_container = QVBoxLayout()
@@ -527,7 +545,7 @@ class MainWindow(QMainWindow):
                                 0,
                             )
                         else:
-                            short = text.replace("\n", " ")[:120]
+                            short = sanitize_onvif_error(text)[:120]
                             self.status_bar.showMessage(
                                 f"Stream error: {name} — {short}", 0
                             )
@@ -548,7 +566,7 @@ class MainWindow(QMainWindow):
             if rc != 0:
                 msg = f"Stream failed: {name} (mpv exited with code {rc})"
                 if stderr_text:
-                    msg = f"Stream failed: {name} — {stderr_text[:120]}"
+                    msg = f"Stream failed: {name} — {sanitize_onvif_error(stderr_text)[:120]}"
                 self.status_bar.showMessage(msg, 0)
             else:
                 self.status_bar.showMessage(f"Stream ended: {name}", 3000)
@@ -566,14 +584,14 @@ class MainWindow(QMainWindow):
         else:
             self._start_camera(cam_id)
 
-    def _start_camera(self, camera_id: int):
-        """Launch mpv for a camera in a standalone window."""
+    def _start_camera(self, camera_id: int) -> bool:
+        """Launch mpv for a camera in a standalone window. Returns True if running."""
         camera = self._cfg.get_camera(camera_id)
         if not camera:
-            return
+            return False
 
         if camera_id in self._processes:
-            return  # already running
+            return True  # already running
 
         username = camera.get("username", "")
         password = camera.get("password", "")
@@ -599,22 +617,27 @@ class MainWindow(QMainWindow):
             self._processes[camera_id] = proc
             self._playlist_files[camera_id] = playlist_path
             self.status_bar.showMessage(f"Started: {title}", 3000)
+            self._sync_ui()
+            return True
         except FileNotFoundError:
-            os.unlink(playlist_path)
+            with contextlib.suppress(OSError):
+                os.unlink(playlist_path)
             QMessageBox.critical(
                 self,
                 "mpv Not Found",
                 "mpv is not installed. Install it with:\n  sudo apt install mpv",
             )
         except Exception as e:
-            os.unlink(playlist_path)
-            err = str(e)
+            with contextlib.suppress(OSError):
+                os.unlink(playlist_path)
+            err = sanitize_onvif_error(str(e))
             if is_mpv_connection_error(err):
                 self.status_bar.showMessage(f"Stream error: {title} — {err}", 0)
             else:
                 self.status_bar.showMessage(f"Stream failed: {err[:120]}", 0)
 
         self._sync_ui()
+        return False
 
     def _stop_camera(self, camera_id: int):
         """Kill mpv for a camera."""
@@ -633,7 +656,7 @@ class MainWindow(QMainWindow):
             os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
             proc.wait(timeout=3)
         except Exception:
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(OSError):
                 proc.kill()
 
         camera = self._cfg.get_camera(camera_id)
@@ -646,28 +669,51 @@ class MainWindow(QMainWindow):
         self._sync_ui()
 
     def _start_all(self):
-        cameras = self._cfg.load()
-        count = 0
-        for cam in cameras:
-            cid = cam["id"]
-            if cid not in self._processes:
-                self._start_camera(cid)
-                count += 1
-        if count:
-            self.status_bar.showMessage(f"Started {count} camera(s)", 3000)
+        """Start all configured cameras, staggered to avoid an mpv burst."""
+        pending = [
+            cam["id"] for cam in self._cfg.load() if cam["id"] not in self._processes
+        ]
+        if not pending:
+            return
+        failed: list[str] = []
 
-    def _stop_all(self):
+        def _launch(idx: int):
+            cid = pending[idx]
+            if not self._start_camera(cid):
+                camera = self._cfg.get_camera(cid)
+                failed.append(
+                    camera.get("name", f"Camera {cid}") if camera else f"Camera {cid}"
+                )
+            if idx + 1 < len(pending):
+                QTimer.singleShot(400, lambda: _launch(idx + 1))
+            else:
+                QTimer.singleShot(400, _summarize)
+
+        def _summarize():
+            started = len(pending) - len(failed)
+            if failed:
+                names = ", ".join(failed)
+                self.status_bar.showMessage(
+                    f"Started {started}, failed {len(failed)}: {names}", 0
+                )
+            else:
+                self.status_bar.showMessage(f"Started {started} camera(s)", 3000)
+
+        QTimer.singleShot(0, lambda: _launch(0))
+
+    def _stop_all(self, confirm: bool = True):
         count = len(self._processes)
         if count == 0:
             return
-        reply = QMessageBox.question(
-            self,
-            "Stop All Streams",
-            f"Stop {count} stream(s)?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
-            return
+        if confirm:
+            reply = QMessageBox.question(
+                self,
+                "Stop All Streams",
+                f"Stop {count} stream(s)?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
         for cid in list(self._processes.keys()):
             self._stop_camera(cid)
         self.status_bar.showMessage(f"Stopped {count} camera(s)", 3000)
@@ -775,7 +821,9 @@ class MainWindow(QMainWindow):
 
         def _fail(err: str):
             print(f"[NightMode] FAILED: {err}", file=sys.stderr)
-            self.status_bar.showMessage(f"Night mode failed: {err[:120]}", 8000)
+            self.status_bar.showMessage(
+                f"Night mode failed: {sanitize_onvif_error(err)[:120]}", 8000
+            )
             if self._current_camera_id == cid:
                 self._highlight_night_mode(self._night_modes.get(cid))
 
@@ -828,7 +876,9 @@ class MainWindow(QMainWindow):
         def _fail(err: str):
             print(f"[LED] FAILED: {err}", file=sys.stderr)
             self._led_btn.setChecked(not enabled)  # revert
-            self.status_bar.showMessage(f"LED failed: {err[:80]}", 5000)
+            self.status_bar.showMessage(
+                f"LED failed: {sanitize_onvif_error(err)[:80]}", 5000
+            )
 
         def _run():
             client = _tapo_client(ip, user, password)
@@ -1016,12 +1066,67 @@ class MainWindow(QMainWindow):
                 self.status_bar.showMessage("Camera config updated", 3000)
 
     # ------------------------------------------------------------------
+    # Session (restore previous streams at startup)
+    # ------------------------------------------------------------------
+
+    @property
+    def _session_file(self):
+        return Path(self._cfg.config_dir) / "session.json"
+
+    def _load_session(self) -> dict:
+        try:
+            with open(self._session_file) as f:
+                data = json.load(f)
+            return {
+                "restore": bool(data.get("restore", False)),
+                "streaming": [int(i) for i in data.get("streaming", [])],
+            }
+        except (FileNotFoundError, ValueError, OSError):
+            return {"restore": False, "streaming": []}
+
+    def _save_session(
+        self, streaming: list[int] | None = None, restore: bool | None = None
+    ):
+        try:
+            current = self._load_session()
+            if streaming is None:
+                streaming = current["streaming"]
+            if restore is None:
+                restore = current["restore"]
+            with open(self._session_file, "w") as f:
+                json.dump({"restore": restore, "streaming": sorted(streaming)}, f)
+        except OSError:
+            pass
+
+    def _on_restore_toggled(self, checked: bool):
+        self._save_session(restore=checked)
+
+    def _select_combo_camera(self, camera_id: int):
+        for i in range(self._camera_combo.count()):
+            if self._camera_combo.itemData(i) == camera_id:
+                self._camera_combo.setCurrentIndex(i)
+                return
+
+    def _maybe_restore_session(self):
+        session = self._load_session()
+        if not session["restore"]:
+            return
+        configured = {cam["id"] for cam in self._cfg.load()}
+        pending = [cid for cid in session["streaming"] if cid in configured]
+        if not pending:
+            return
+        self.status_bar.showMessage(f"Restoring {len(pending)} stream(s)...", 3000)
+        for i, cid in enumerate(pending):
+            QTimer.singleShot(600 + i * 400, lambda c=cid: self._start_camera(c))
+
+    # ------------------------------------------------------------------
     # Cleanup
     # ------------------------------------------------------------------
 
     def closeEvent(self, event):
         self._refresh_timer.stop()
-        self._stop_all()
+        self._save_session(streaming=sorted(self._processes.keys()))
+        self._stop_all(confirm=False)
         for ctrl in self._ptz_controllers.values():
             ctrl.cleanup()
         self._ptz_controllers.clear()
@@ -1049,7 +1154,7 @@ def _kill_all_processes():
             os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
             proc.wait(timeout=2)
         except Exception:
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(OSError):
                 proc.kill()
     _process_registry.clear()
     for path in _playlist_registry.values():
@@ -1067,14 +1172,35 @@ signal.signal(signal.SIGINT, lambda *_: _kill_all_processes())
 # ===========================================================================
 
 
+def _clean_stale_playlists():
+    """Remove orphaned playlist temp files from a previous crash (SIGKILL-safe)."""
+    with contextlib.suppress(OSError):
+        for path in Path(tempfile.gettempdir()).glob("tapitocam_*.m3u"):
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+
+
 def main():
-    app = QApplication(sys.argv)
+    _clean_stale_playlists()
+    parser = argparse.ArgumentParser(
+        prog="tapitocam-gui", description="TP-Link Tapo multi-camera control center."
+    )
+    parser.add_argument(
+        "--camera", type=int, default=None, help="Select camera by id at startup."
+    )
+    parser.add_argument(
+        "--autostart",
+        action="store_true",
+        help="Start the selected camera's stream at startup.",
+    )
+    args, qt_argv = parser.parse_known_args()
+    app = QApplication([sys.argv[0], *qt_argv])
     app.setApplicationName("tapitoCAM")
     app.setStyle("Fusion")
 
     app.setStyleSheet(DARK_THEME)
 
-    window = MainWindow()
+    window = MainWindow(camera_id=args.camera, autostart=args.autostart)
     window.show()
     sys.exit(app.exec())
 
