@@ -2,8 +2,6 @@
 
 TP-Link Tapo Camera RTSP Client for Linux — multi-camera control center.
 
-[![CI](https://github.com/dressedinblack5/tapitoCAM/actions/workflows/ci.yml/badge.svg)](https://github.com/dressedinblack5/tapitoCAM/actions)
-
 ![GUI Preview](assets/gui-preview.png)
 ![Tapo Camera Preview](assets/tc-preview.png)
 
@@ -19,13 +17,7 @@ TP-Link Tapo Camera RTSP Client for Linux — multi-camera control center.
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dressedinblack5/tapitoCAM/main/install.sh | bash
-```
-
-Or clone and install manually:
-
-```bash
-git clone https://github.com/dressedinblack5/tapitoCAM.git
+git clone https://gitlab.com/dressedinblack/tapitoCAM.git
 cd tapitoCAM
 ./install.sh
 ```

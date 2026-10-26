@@ -5,7 +5,7 @@ pkgver=1.2.0
 pkgrel=1
 pkgdesc="TP-Link Tapo Camera RTSP Viewer & PTZ Controller"
 arch=('any')
-url="https://github.com/dressedinblack5/tapitoCAM"
+url="https://gitlab.com/dressedinblack/tapitoCAM"
 license=('Apache')
 depends=(
   'python'

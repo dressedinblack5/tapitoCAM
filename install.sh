@@ -1,7 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-REPO_URL="https://github.com/dressedinblack5/tapitoCAM"
+REPO_URL="https://gitlab.com/dressedinblack/tapitoCAM"
+ARCHIVE_URL="$REPO_URL/-/archive/main/tapitoCAM-main.tar.gz"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd 2>/dev/null || pwd)"
 
 # ── Self-bootstrap: download repo if running via curl | bash ──
@@ -13,11 +14,11 @@ if [[ ! -f "$SCRIPT_DIR/tapitocam_gui.py" ]]; then
     if command -v git &>/dev/null; then
         git clone --depth 1 "$REPO_URL.git" "$TMPDIR_INSTALL/src" 2>/dev/null
     elif command -v curl &>/dev/null; then
-        curl -fsSL "$REPO_URL/archive/refs/heads/main.tar.gz" | tar xz -C "$TMPDIR_INSTALL"
-        mv "$TMPDIR_INSTALL"/tapitoCAM-* "$TMPDIR_INSTALL/src"
+        curl -fsSL "$ARCHIVE_URL" | tar xz -C "$TMPDIR_INSTALL"
+        mv "$TMPDIR_INSTALL"/tapitoCAM-main-* "$TMPDIR_INSTALL/src"
     elif command -v wget &>/dev/null; then
-        wget -qO- "$REPO_URL/archive/refs/heads/main.tar.gz" | tar xz -C "$TMPDIR_INSTALL"
-        mv "$TMPDIR_INSTALL"/tapitoCAM-* "$TMPDIR_INSTALL/src"
+        wget -qO- "$ARCHIVE_URL" | tar xz -C "$TMPDIR_INSTALL"
+        mv "$TMPDIR_INSTALL"/tapitoCAM-main-* "$TMPDIR_INSTALL/src"
     else
         echo "Error: git, curl, or wget is required to download tapitoCAM."
         exit 1
