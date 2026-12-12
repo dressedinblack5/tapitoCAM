@@ -51,6 +51,12 @@ class PTZController:
         Exposed as a separate method so tests can call it directly
         without going through ``threading.Thread``.
         """
+        def _deliver(ok: bool, err: str):
+            try:
+                callback(ok, err)
+            except Exception as cb_e:
+                print(f"[PTZ] connect callback failed: {cb_e}", file=sys.stderr)
+
         try:
             cam = ONVIFCamera(host, self.ONVIF_PORT, user, password)
             self.ptz = cam.create_ptz_service()
@@ -77,14 +83,12 @@ class PTZController:
                 self.profile_token = configs[0].token
             else:
                 self.cleanup()
-
-                def _deliver_empty():
-                    try:
-                        callback(False, "No media profiles or PTZ configurations found")
-                    except Exception as cb_e:
-                        print(f"[PTZ] connect callback failed: {cb_e}", file=sys.stderr)
-
-                QTimer.singleShot(0, _deliver_empty)
+                QTimer.singleShot(
+                    0,
+                    lambda: _deliver(
+                        False, "No media profiles or PTZ configurations found"
+                    ),
+                )
                 return
 
             ok, err = True, ""
@@ -92,13 +96,7 @@ class PTZController:
             self.cleanup()
             ok, err = False, str(e)
 
-        def _deliver():
-            try:
-                callback(ok, err)
-            except Exception as cb_e:
-                print(f"[PTZ] connect callback failed: {cb_e}", file=sys.stderr)
-
-        QTimer.singleShot(0, _deliver)
+        QTimer.singleShot(0, lambda: _deliver(ok, err))
         with self._lock:
             self._connecting = False
 
