@@ -51,7 +51,7 @@ install_python_deps() {
 if ! install_python_deps; then
     echo "Error: Failed to install Python dependencies."
     echo "Try using pipx instead:"
-    echo "  pipx install pyside6 python-mpv onvif-zeep"
+    echo "  pipx install pyside6 onvif-zeep pytapo keyring"
     exit 1
 fi
 
@@ -69,13 +69,6 @@ install -Dm644 "$SCRIPT_DIR/cameradialog.py"        "$HOME/.local/bin/cameradial
 install -Dm644 "$SCRIPT_DIR/cameratile.py"          "$HOME/.local/bin/cameratile.py"
 install -Dm644 "$SCRIPT_DIR/styles.py"              "$HOME/.local/bin/styles.py"
 install -Dm644 "$SCRIPT_DIR/utils.py"               "$HOME/.local/bin/utils.py"
-
-# Install desktop entry
-DESKTOP_DEST="$HOME/.local/share/applications/tapitoCAM.desktop"
-install -Dm644 "$SCRIPT_DIR/dist/tapitocam.desktop" "$DESKTOP_DEST"
-
-# Fix desktop Exec path to point to installed location
-sed -i "s|Exec=.*|Exec=$HOME/.local/bin/tapitocam-gui|" "$DESKTOP_DEST"
 
 echo ""
 echo "Done! Add ~/.local/bin to your PATH if not already:"
