@@ -43,6 +43,15 @@ QPushButton:checked {{
     border-color: {_BLUE};
     color: {_BLUE};
 }}
+QPushButton:focus {{
+    border-color: {_BLUE};
+}}
+QCheckBox {{
+    border: 1px solid transparent;
+}}
+QCheckBox:focus {{
+    border-color: {_BLUE};
+}}
 QPushButton#stream_btn {{
     background: {_BLUE};
     border-color: {_BLUE};
@@ -91,6 +100,10 @@ QComboBox QAbstractItemView {{
 QLabel {{
     color: {_TEXT};
 }}
+QLabel#title {{
+    font-size: 16px;
+    font-weight: bold;
+}}
 QLabel#secondary {{
     color: {_SUBTEXT};
 }}
@@ -105,7 +118,7 @@ QLabel#secondary[streaming="false"] {{
 }}
 QStatusBar {{
     background: {_BG_DARK};
-    color: {_DISABLED};
+    color: {_SUBTEXT};
     border-top: 1px solid {_SURFACE};
     padding: 4px;
 }}
@@ -130,7 +143,9 @@ QListWidget {{
     border: 1px solid {_SURFACE};
     border-radius: 8px;
     padding: 4px;
-    outline: none;
+}}
+QListWidget:focus {{
+    border-color: {_BLUE};
 }}
 QListWidget::item {{
     padding: 8px 12px;

@@ -21,6 +21,7 @@ import subprocess  # noqa: E402
 import sys  # noqa: E402
 import tempfile  # noqa: E402
 import threading  # noqa: E402
+import time  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 from PySide6.QtCore import QEvent, Qt, QTimer  # noqa: E402
@@ -34,12 +35,12 @@ from PySide6.QtWidgets import (  # noqa: E402
     QHBoxLayout,
     QInputDialog,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
     QPushButton,
     QScrollArea,
     QStatusBar,
-    QStyle,
     QVBoxLayout,
     QWidget,
 )
@@ -56,6 +57,17 @@ from utils import (  # noqa: E402
     sanitize_onvif_error,
     write_rtsp_playlist,
 )
+
+PTZ_STEP_MS = 180
+_PTZ_KEYS = {
+    Qt.Key.Key_Up: (0, 1, 0, "up"),
+    Qt.Key.Key_Down: (0, -1, 0, "down"),
+    Qt.Key.Key_Left: (-1, 0, 0, "left"),
+    Qt.Key.Key_Right: (1, 0, 0, "right"),
+    Qt.Key.Key_Plus: (0, 0, 1, "zoom in"),
+    Qt.Key.Key_Equal: (0, 0, 1, "zoom in"),
+    Qt.Key.Key_Minus: (0, 0, -1, "zoom out"),
+}
 
 # ===========================================================================
 # Shared helpers
@@ -104,6 +116,12 @@ class MainWindow(QMainWindow):
 
         self._current_camera_id: int | None = None
         self._updating_selector = False
+
+        self._ptz_timer = QTimer(self)
+        self._ptz_timer.setSingleShot(True)
+        self._ptz_timer.timeout.connect(self._ptz_step_timeout)
+        self._ptz_released = False
+        self._ptz_press_time = 0.0
 
         self._init_ui()
         self._refresh_camera_list()
@@ -169,7 +187,7 @@ class MainWindow(QMainWindow):
 
         # Camera details
         self._name_label = QLabel("No camera selected")
-        self._name_label.setStyleSheet("font-size: 16px; font-weight: bold;")
+        self._name_label.setObjectName("title")
         controls_layout.addWidget(self._name_label)
 
         detail_grid = QFormLayout()
@@ -222,22 +240,31 @@ class MainWindow(QMainWindow):
         btn_size = 48
 
         self._ptz_up = QPushButton("▲")
+        self._ptz_up.setAccessibleName("Pan up")
+        self._ptz_up.setCheckable(True)
         self._ptz_up.setFixedSize(btn_size, btn_size)
         self._ptz_up.setEnabled(False)
 
         self._ptz_down = QPushButton("▼")
+        self._ptz_down.setAccessibleName("Pan down")
+        self._ptz_down.setCheckable(True)
         self._ptz_down.setFixedSize(btn_size, btn_size)
         self._ptz_down.setEnabled(False)
 
         self._ptz_left = QPushButton("◀")
+        self._ptz_left.setAccessibleName("Pan left")
+        self._ptz_left.setCheckable(True)
         self._ptz_left.setFixedSize(btn_size, btn_size)
         self._ptz_left.setEnabled(False)
 
         self._ptz_right = QPushButton("▶")
+        self._ptz_right.setAccessibleName("Pan right")
+        self._ptz_right.setCheckable(True)
         self._ptz_right.setFixedSize(btn_size, btn_size)
         self._ptz_right.setEnabled(False)
 
         self._ptz_stop_btn = QPushButton("■")
+        self._ptz_stop_btn.setAccessibleName("Stop PTZ")
         self._ptz_stop_btn.setFixedSize(btn_size, btn_size)
         self._ptz_stop_btn.setEnabled(False)
 
@@ -247,16 +274,6 @@ class MainWindow(QMainWindow):
         ptz_grid.addWidget(self._ptz_right, 1, 2, Qt.AlignmentFlag.AlignCenter)
         ptz_grid.addWidget(self._ptz_down, 2, 1, Qt.AlignmentFlag.AlignCenter)
 
-        self._ptz_up.pressed.connect(lambda: self._ptz_move(0, 0.3))
-        self._ptz_up.released.connect(self._ptz_stop)
-        self._ptz_down.pressed.connect(lambda: self._ptz_move(0, -0.3))
-        self._ptz_down.released.connect(self._ptz_stop)
-        self._ptz_left.pressed.connect(lambda: self._ptz_move(-0.3, 0))
-        self._ptz_left.released.connect(self._ptz_stop)
-        self._ptz_right.pressed.connect(lambda: self._ptz_move(0.3, 0))
-        self._ptz_right.released.connect(self._ptz_stop)
-        self._ptz_stop_btn.clicked.connect(self._ptz_stop)
-
         # Zoom row
         zoom_row = QHBoxLayout()
         zoom_row.setSpacing(8)
@@ -264,10 +281,14 @@ class MainWindow(QMainWindow):
         zoom_row.addStretch()
 
         self._ptz_zoom_out = QPushButton("−")
+        self._ptz_zoom_out.setAccessibleName("Zoom out")
+        self._ptz_zoom_out.setCheckable(True)
         self._ptz_zoom_out.setFixedSize(btn_size, btn_size)
         self._ptz_zoom_out.setEnabled(False)
 
         self._ptz_zoom_in = QPushButton("+")
+        self._ptz_zoom_in.setAccessibleName("Zoom in")
+        self._ptz_zoom_in.setCheckable(True)
         self._ptz_zoom_in.setFixedSize(btn_size, btn_size)
         self._ptz_zoom_in.setEnabled(False)
 
@@ -275,10 +296,25 @@ class MainWindow(QMainWindow):
         zoom_row.addWidget(self._ptz_zoom_in)
         zoom_row.addStretch()
 
-        self._ptz_zoom_in.pressed.connect(lambda: self._ptz_zoom(0.3))
-        self._ptz_zoom_in.released.connect(self._ptz_stop)
-        self._ptz_zoom_out.pressed.connect(lambda: self._ptz_zoom(-0.3))
-        self._ptz_zoom_out.released.connect(self._ptz_stop)
+        self._ptz_buttons = {
+            "up": self._ptz_up,
+            "down": self._ptz_down,
+            "left": self._ptz_left,
+            "right": self._ptz_right,
+            "zoom in": self._ptz_zoom_in,
+            "zoom out": self._ptz_zoom_out,
+        }
+        for btn, direction in (
+            (self._ptz_up, (0, 1, 0, "up")),
+            (self._ptz_down, (0, -1, 0, "down")),
+            (self._ptz_left, (-1, 0, 0, "left")),
+            (self._ptz_right, (1, 0, 0, "right")),
+            (self._ptz_zoom_in, (0, 0, 1, "zoom in")),
+            (self._ptz_zoom_out, (0, 0, -1, "zoom out")),
+        ):
+            btn.pressed.connect(lambda d=direction: self._ptz_press(d))
+            btn.released.connect(self._ptz_release)
+        self._ptz_stop_btn.clicked.connect(self._ptz_stop)
 
         # Assemble
         pad_row = QHBoxLayout()
@@ -300,30 +336,21 @@ class MainWindow(QMainWindow):
         self._preset_combo.setEnabled(False)
         self._preset_combo.addItem("No presets saved")
         preset_row.addWidget(self._preset_combo)
-        self._preset_go_btn = QPushButton()
-        self._preset_go_btn.setIcon(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay)
-        )
+        self._preset_go_btn = QPushButton("Go")
         self._preset_go_btn.setAccessibleName("Go to preset")
-        self._preset_go_btn.setFixedSize(38, 32)
+        self._preset_go_btn.setFixedHeight(44)
         self._preset_go_btn.setEnabled(False)
         self._preset_go_btn.clicked.connect(self._ptz_preset_go)
         preset_row.addWidget(self._preset_go_btn)
-        self._preset_save_btn = QPushButton()
-        self._preset_save_btn.setIcon(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_DialogSaveButton)
-        )
+        self._preset_save_btn = QPushButton("Save")
         self._preset_save_btn.setAccessibleName("Save preset")
-        self._preset_save_btn.setFixedSize(38, 32)
+        self._preset_save_btn.setFixedHeight(44)
         self._preset_save_btn.setEnabled(False)
         self._preset_save_btn.clicked.connect(self._ptz_preset_save)
         preset_row.addWidget(self._preset_save_btn)
-        self._preset_del_btn = QPushButton()
-        self._preset_del_btn.setIcon(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_TrashIcon)
-        )
+        self._preset_del_btn = QPushButton("Delete")
         self._preset_del_btn.setAccessibleName("Delete preset")
-        self._preset_del_btn.setFixedSize(38, 32)
+        self._preset_del_btn.setFixedHeight(44)
         self._preset_del_btn.setEnabled(False)
         self._preset_del_btn.clicked.connect(self._ptz_preset_delete)
         preset_row.addWidget(self._preset_del_btn)
@@ -340,7 +367,7 @@ class MainWindow(QMainWindow):
         self._night_on_btn = QPushButton("IR")
         self._night_off_btn = QPushButton("Light")
         for b in (self._night_auto_btn, self._night_on_btn, self._night_off_btn):
-            b.setFixedHeight(28)
+            b.setFixedHeight(44)
             b.setCheckable(True)
             b.setEnabled(False)
         self._night_group = QButtonGroup(self)
@@ -357,7 +384,7 @@ class MainWindow(QMainWindow):
         ctrl_row.addSpacing(12)
         ctrl_row.addWidget(QLabel("LED:"))
         self._led_btn = QPushButton("LED")
-        self._led_btn.setFixedHeight(28)
+        self._led_btn.setFixedHeight(44)
         self._led_btn.setCheckable(True)
         self._led_btn.setEnabled(False)
         self._led_btn.clicked.connect(self._toggle_led)
@@ -423,7 +450,12 @@ class MainWindow(QMainWindow):
         """Populate the control panel for the given camera."""
         self._ptz_stop()
         if camera_id is None:
-            self._name_label.setText("No camera selected")
+            if not self._cfg.load():
+                self._name_label.setText(
+                    "No cameras configured — use Manage Cameras to add one"
+                )
+            else:
+                self._name_label.setText("No camera selected")
             self._ip_label.setText("—")
             self._status_label.setText("● —")
             self._stream_btn.setEnabled(False)
@@ -949,7 +981,36 @@ class MainWindow(QMainWindow):
         if ctrl:
             ctrl.continuous_move(zoom=velocity)
 
+    def _ptz_press(self, direction: tuple[int, int, int, str]):
+        if not self._ptz_buttons[direction[3]].isEnabled():
+            return
+        self._ptz_stop()
+        pan, tilt, zoom, label = direction
+        if pan or tilt:
+            self._ptz_move(pan * 0.3, tilt * 0.3)
+        elif zoom:
+            self._ptz_zoom(zoom * 0.3)
+        self._ptz_buttons[label].setChecked(True)
+        self._ptz_released = False
+        self._ptz_press_time = time.monotonic()
+        self._ptz_timer.start(PTZ_STEP_MS)
+
+    def _ptz_release(self):
+        self._ptz_released = True
+        if time.monotonic() - self._ptz_press_time >= PTZ_STEP_MS / 1000:
+            self._ptz_stop()
+
+    def _ptz_step_timeout(self):
+        if self._ptz_released:
+            self._ptz_stop()
+        else:
+            self._ptz_timer.start(PTZ_STEP_MS)
+
     def _ptz_stop(self):
+        self._ptz_timer.stop()
+        self._ptz_released = False
+        for btn in self._ptz_buttons.values():
+            btn.setChecked(False)
         if self._current_camera_id is None:
             return
         ctrl = self._ptz_controllers.get(self._current_camera_id)
@@ -1138,6 +1199,33 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Cleanup
     # ------------------------------------------------------------------
+
+    def keyPressEvent(self, event):
+        if isinstance(QApplication.focusWidget(), (QComboBox, QLineEdit)):
+            super().keyPressEvent(event)
+            return
+        key = event.key()
+        if key in _PTZ_KEYS:
+            if not event.isAutoRepeat():
+                self._ptz_press(_PTZ_KEYS[key])
+            event.accept()
+        elif key == Qt.Key.Key_S:
+            if not event.isAutoRepeat():
+                self._ptz_stop()
+            event.accept()
+        else:
+            super().keyPressEvent(event)
+
+    def keyReleaseEvent(self, event):
+        key = event.key()
+        if key in _PTZ_KEYS:
+            if not event.isAutoRepeat():
+                self._ptz_release()
+            event.accept()
+        elif key == Qt.Key.Key_S:
+            event.accept()
+        else:
+            super().keyReleaseEvent(event)
 
     def changeEvent(self, event):
         if event.type() == QEvent.Type.WindowDeactivate:
