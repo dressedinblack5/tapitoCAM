@@ -4,6 +4,8 @@ set -euo pipefail
 REPO_URL="https://gitlab.com/dressedinblack/tapitoCAM"
 ARCHIVE_URL="$REPO_URL/-/archive/main/tapitoCAM-main.tar.gz"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd 2>/dev/null || pwd)"
+PREFIX="${PREFIX:-$HOME/.local}"
+BIN_DIR="$PREFIX/bin"
 
 # ── Self-bootstrap: download repo if running via curl | bash ──
 if [[ ! -f "$SCRIPT_DIR/tapitocam_gui.py" ]]; then
@@ -44,8 +46,12 @@ echo "       mpv — found"
 echo "[2/3] Installing Python dependencies..."
 
 install_python_deps() {
-    python3 -m pip install --user -r "$SCRIPT_DIR/requirements.txt" 2>/dev/null ||
-    python3 -m pip install --user --break-system-packages -r "$SCRIPT_DIR/requirements.txt"
+    if [[ "$PREFIX" == "/usr/local" ]]; then
+        python3 -m pip install --break-system-packages -r "$SCRIPT_DIR/requirements.txt"
+    else
+        python3 -m pip install --user -r "$SCRIPT_DIR/requirements.txt" 2>/dev/null ||
+        python3 -m pip install --user --break-system-packages -r "$SCRIPT_DIR/requirements.txt"
+    fi
 }
 
 if ! install_python_deps; then
@@ -59,20 +65,23 @@ fi
 echo "[3/3] Installing tapitoCAM..."
 
 # Install scripts
-install -Dm755 "$SCRIPT_DIR/tapitocam.sh"         "$HOME/.local/bin/tapitocam"
-install -Dm755 "$SCRIPT_DIR/tapitocam_gui.py"      "$HOME/.local/bin/tapitocam-gui"
-install -Dm755 "$SCRIPT_DIR/tapitocam_cli.py"      "$HOME/.local/bin/tapitocam-cli-helper"
+install -Dm755 "$SCRIPT_DIR/tapitocam.sh"         "$BIN_DIR/tapitocam"
+install -Dm755 "$SCRIPT_DIR/tapitocam_gui.py"      "$BIN_DIR/tapitocam-gui"
+install -Dm755 "$SCRIPT_DIR/tapitocam_cli.py"      "$BIN_DIR/tapitocam-cli-helper"
 
 # Install shared modules (needed for imports)
-install -Dm644 "$SCRIPT_DIR/cameraconfig.py"        "$HOME/.local/bin/cameraconfig.py"
-install -Dm644 "$SCRIPT_DIR/cameradialog.py"        "$HOME/.local/bin/cameradialog.py"
-install -Dm644 "$SCRIPT_DIR/cameratile.py"          "$HOME/.local/bin/cameratile.py"
-install -Dm644 "$SCRIPT_DIR/styles.py"              "$HOME/.local/bin/styles.py"
-install -Dm644 "$SCRIPT_DIR/utils.py"               "$HOME/.local/bin/utils.py"
+install -Dm644 "$SCRIPT_DIR/cameraconfig.py"        "$BIN_DIR/cameraconfig.py"
+install -Dm644 "$SCRIPT_DIR/cameradialog.py"        "$BIN_DIR/cameradialog.py"
+install -Dm644 "$SCRIPT_DIR/cameratile.py"          "$BIN_DIR/cameratile.py"
+install -Dm644 "$SCRIPT_DIR/styles.py"              "$BIN_DIR/styles.py"
+install -Dm644 "$SCRIPT_DIR/utils.py"               "$BIN_DIR/utils.py"
 
 echo ""
-echo "Done! Add ~/.local/bin to your PATH if not already:"
-echo '  export PATH="$HOME/.local/bin:$PATH"'
+echo "Done!"
+if [[ "$BIN_DIR" == "$HOME/.local/bin" ]]; then
+    echo "Add ~/.local/bin to your PATH if not already:"
+    echo '  export PATH="$HOME/.local/bin:$PATH"'
+fi
 echo ""
 echo "Run:  tapitocam       (CLI)"
 echo "      tapitocam-gui   (GUI)"
