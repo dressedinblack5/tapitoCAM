@@ -76,6 +76,21 @@ install -Dm644 "$SCRIPT_DIR/cameratile.py"          "$BIN_DIR/cameratile.py"
 install -Dm644 "$SCRIPT_DIR/styles.py"              "$BIN_DIR/styles.py"
 install -Dm644 "$SCRIPT_DIR/utils.py"               "$BIN_DIR/utils.py"
 
+DESKTOP_DIR="$PREFIX/share/applications"
+install -d -m755 "$DESKTOP_DIR"
+cat > "$DESKTOP_DIR/tapitoCAM.desktop" <<EOF
+[Desktop Entry]
+Name=tapitoCAM
+Comment=TP-Link Tapo Camera RTSP Viewer & PTZ Controller
+Exec=$BIN_DIR/tapitocam-gui
+Icon=camera-app
+Terminal=false
+Type=Application
+StartupNotify=true
+Categories=AudioVideo;
+EOF
+chmod 644 "$DESKTOP_DIR/tapitoCAM.desktop"
+
 echo ""
 echo "Done!"
 if [[ "$BIN_DIR" == "$HOME/.local/bin" ]]; then
