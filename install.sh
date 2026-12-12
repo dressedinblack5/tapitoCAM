@@ -83,7 +83,7 @@ cat > "$DESKTOP_DIR/tapitoCAM.desktop" <<EOF
 Name=tapitoCAM
 Comment=TP-Link Tapo Camera RTSP Viewer & PTZ Controller
 Exec=$BIN_DIR/tapitocam-gui
-Icon=camera-app
+Icon=camera-web
 Terminal=false
 Type=Application
 StartupNotify=true
