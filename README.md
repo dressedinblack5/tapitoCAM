@@ -22,7 +22,7 @@ cd tapitoCAM
 ./install.sh
 ```
 
-Requires: `mpv`, `ffmpeg`, `python3`, `pyside6`, `onvif-zeep`, `requests`, `lxml`. Optional: `keyring`.
+Requires: `mpv`, `python3`, `pyside6`, `onvif-zeep`, `pytapo`, `keyring`. Credentials fall back to a local file when `keyring` is unavailable.
 
 Or run without installing: `./tapitocam_gui.py` (GUI) / `./tapitocam.sh` (CLI).
 
