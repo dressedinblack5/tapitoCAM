@@ -172,8 +172,9 @@ class ConfigManager:
         """Add a camera entry and return its auto-assigned id.
 
         The entry dict may contain any of the camera fields.  Required keys
-        (username, password, ip) are validated via :meth:`validate_entry`.
-        An empty or missing ``name`` defaults to ``"Camera {id}"``.
+        (username, password, ip) are validated by the camera dialog before
+        they reach this method.  An empty or missing ``name`` defaults to
+        ``"Camera {id}"``.
         """
         cameras = self.load()
         new_id = (max(c["id"] for c in cameras) + 1) if cameras else 0
@@ -239,19 +240,3 @@ class ConfigManager:
             return True
         except (ipaddress.AddressValueError, ValueError):
             return False
-
-    @staticmethod
-    def validate_entry(entry: dict) -> tuple[bool, str]:
-        """Validate a camera entry dict.
-
-        Returns ``(True, "")`` on success or ``(False, "reason")`` on
-        failure.
-        """
-        missing = [k for k in ("username", "password", "ip") if not entry.get(k)]
-        if missing:
-            return False, f"Missing fields: {', '.join(missing)}"
-        try:
-            ipaddress.IPv4Address(entry["ip"])
-        except (ipaddress.AddressValueError, ValueError):
-            return False, f"Invalid IP address: {entry['ip']}"
-        return True, ""

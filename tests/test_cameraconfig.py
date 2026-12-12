@@ -140,27 +140,6 @@ class TestConfigManager(unittest.TestCase):
         self.assertFalse(ConfigManager.validate_ip(""))
         self.assertFalse(ConfigManager.validate_ip("10.0.0.1.5"))
 
-    def test_validate_entry_valid(self):
-        ok, msg = ConfigManager.validate_entry(
-            {"username": "u", "password": "p", "ip": "10.0.0.1"}
-        )
-        self.assertTrue(ok)
-        self.assertEqual(msg, "")
-
-    def test_validate_entry_missing_fields(self):
-        ok, msg = ConfigManager.validate_entry(
-            {"username": "", "password": "p", "ip": "10.0.0.1"}
-        )
-        self.assertFalse(ok)
-        self.assertIn("Missing", msg)
-
-    def test_validate_entry_bad_ip(self):
-        ok, msg = ConfigManager.validate_entry(
-            {"username": "u", "password": "p", "ip": "999.999.999.999"}
-        )
-        self.assertFalse(ok)
-        self.assertIn("Invalid IP", msg)
-
 
 if __name__ == "__main__":
     unittest.main()
