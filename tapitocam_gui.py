@@ -23,7 +23,7 @@ import tempfile  # noqa: E402
 import threading  # noqa: E402
 from pathlib import Path  # noqa: E402
 
-from PySide6.QtCore import Qt, QTimer  # noqa: E402
+from PySide6.QtCore import QEvent, Qt, QTimer  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
     QButtonGroup,
@@ -304,6 +304,7 @@ class MainWindow(QMainWindow):
         self._preset_go_btn.setIcon(
             self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay)
         )
+        self._preset_go_btn.setAccessibleName("Go to preset")
         self._preset_go_btn.setFixedSize(38, 32)
         self._preset_go_btn.setEnabled(False)
         self._preset_go_btn.clicked.connect(self._ptz_preset_go)
@@ -312,6 +313,7 @@ class MainWindow(QMainWindow):
         self._preset_save_btn.setIcon(
             self.style().standardIcon(QStyle.StandardPixmap.SP_DialogSaveButton)
         )
+        self._preset_save_btn.setAccessibleName("Save preset")
         self._preset_save_btn.setFixedSize(38, 32)
         self._preset_save_btn.setEnabled(False)
         self._preset_save_btn.clicked.connect(self._ptz_preset_save)
@@ -320,6 +322,7 @@ class MainWindow(QMainWindow):
         self._preset_del_btn.setIcon(
             self.style().standardIcon(QStyle.StandardPixmap.SP_TrashIcon)
         )
+        self._preset_del_btn.setAccessibleName("Delete preset")
         self._preset_del_btn.setFixedSize(38, 32)
         self._preset_del_btn.setEnabled(False)
         self._preset_del_btn.clicked.connect(self._ptz_preset_delete)
@@ -418,6 +421,7 @@ class MainWindow(QMainWindow):
 
     def _select_camera(self, camera_id: int | None):
         """Populate the control panel for the given camera."""
+        self._ptz_stop()
         if camera_id is None:
             self._name_label.setText("No camera selected")
             self._ip_label.setText("—")
@@ -641,6 +645,8 @@ class MainWindow(QMainWindow):
 
     def _stop_camera(self, camera_id: int):
         """Kill mpv for a camera."""
+        if camera_id == self._current_camera_id:
+            self._ptz_stop()
         proc = self._processes.pop(camera_id, None)
         playlist = self._playlist_files.pop(camera_id, None)
 
@@ -1028,6 +1034,16 @@ class MainWindow(QMainWindow):
         token = self._preset_combo.currentData()
         if not token:
             return
+        name = self._preset_combo.currentText()
+        reply = QMessageBox.question(
+            self,
+            "Delete Preset",
+            f"Delete preset '{name}'?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
         ctrl = self._ptz_controllers.get(self._current_camera_id)
         if ctrl and ctrl.remove_preset(str(token)):
             self.status_bar.showMessage("Preset deleted", 2000)
@@ -1123,8 +1139,14 @@ class MainWindow(QMainWindow):
     # Cleanup
     # ------------------------------------------------------------------
 
+    def changeEvent(self, event):
+        if event.type() == QEvent.Type.WindowDeactivate:
+            self._ptz_stop()
+        super().changeEvent(event)
+
     def closeEvent(self, event):
         self._refresh_timer.stop()
+        self._ptz_stop()
         self._save_session(streaming=sorted(self._processes.keys()))
         self._stop_all(confirm=False)
         for ctrl in self._ptz_controllers.values():
